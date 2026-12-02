@@ -14,8 +14,8 @@ import java.util.function.Predicate;
 import org.json.JSONArray;
 import org.json.JSONException;
 import usecase.addtowatchlist.AddToWatchlistWatchlistDataAccessInterface;
-import usecase.setriskprofile.SetRiskProfileWatchlistDataAccessInterface;
 import usecase.removefromwatchlist.RemoveFromWatchlistDataAccessInterface;
+import usecase.setriskprofile.SetRiskProfileWatchlistDataAccessInterface;
 import usecase.viewstockinfo.ViewStockInfoWatchlistDataAccessInterface;
 
 /**
