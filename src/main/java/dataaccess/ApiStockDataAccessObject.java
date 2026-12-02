@@ -61,14 +61,22 @@ public class ApiStockDataAccessObject implements SetRiskProfileStockDataAccessIn
   @Override
   public ArrayList<DailyAggregate> getDailyAggregates(Stock stock, LocalDate from, LocalDate to) {
     DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd");
-    AggregatesDTO aggs = client.getAggregatesBlocking(
-            new AggregatesParametersBuilder()
-                    .ticker(stock.getTicker())
-                    .timespan("day")
-                    .fromDate(from.format(formatter))
-                    .toDate(to.format(formatter))
-                    .build()
-    );
+    AggregatesDTO aggs;
+    try {
+      aggs = client.getAggregatesBlocking(
+              new AggregatesParametersBuilder()
+                      .ticker(stock.getTicker())
+                      .timespan("day")
+                      .fromDate(from.format(formatter))
+                      .toDate(to.format(formatter))
+                      .build()
+      );
+    } catch (Exception e) {
+      // The SDK is written in Kotlin, so it can throw checked exceptions such as
+      // UnknownHostException (when offline) without declaring them. Rethrow them unchecked so
+      // callers' RuntimeException handlers see every failure.
+      throw new IllegalStateException("Could not load prices for " + stock.getTicker(), e);
+    }
 
     ArrayList<DailyAggregate> result = new ArrayList<>();
     for (AggregateDTO dto : aggs.getResults()) {
@@ -104,8 +112,9 @@ public class ApiStockDataAccessObject implements SetRiskProfileStockDataAccessIn
                       .activeSymbolsOnly(true)
                       .limit(SEARCH_RESULT_LIMIT)
                       .build());
-    } catch (RuntimeException e) {
-      // The SDK reports network and HTTP failures as unchecked exceptions.
+    } catch (Exception e) {
+      // The SDK is written in Kotlin, so network failures can arrive as undeclared checked
+      // exceptions (such as UnknownHostException) as well as unchecked ones.
       throw new IOException("Stock search failed", e);
     }
 
