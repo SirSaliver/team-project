@@ -21,13 +21,15 @@ import usecase.addtowatchlist.AddToWatchlistStockDataAccessInterface;
 import usecase.addtowatchlist.StockSearchResult;
 import usecase.pricechange.PriceChangeStockDataAccessInterface;
 import usecase.setriskprofile.SetRiskProfileStockDataAccessInterface;
+import usecase.viewstockinfo.ViewStockInfoStockDataAccessInterface;
 
 /**
  * Implementation of the Data Access Object (DAO) for accessing stock data that uses the Massive.com
  * API.
  */
 public class ApiStockDataAccessObject implements SetRiskProfileStockDataAccessInterface,
-        PriceChangeStockDataAccessInterface, AddToWatchlistStockDataAccessInterface {
+        PriceChangeStockDataAccessInterface, AddToWatchlistStockDataAccessInterface,
+        ViewStockInfoStockDataAccessInterface {
   private static final int SEARCH_RESULT_LIMIT = 20;
 
   private final PolygonRestClient client;

@@ -21,29 +21,30 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import usecase.viewstockinfo.ViewStockInfoStockDataAccessInterface;
 
-/** Uses the shared market data API and stores the last successful history for each ticker. */
+/** Decorates a stock history source with persistent, per-ticker caching. */
 public class CachedStockHistoryDataAccessObject implements ViewStockInfoStockDataAccessInterface {
-  private final ApiStockDataAccessObject api;
+  private final ViewStockInfoStockDataAccessInterface delegate;
   private final Path cacheDirectory;
 
   /**
    * Creates a stock history data access object that uses the app's configuration directory
    * for its cache.
    *
-   * @param api The data access object used to fetch fresh stock history
+   * @param delegate The stock history source to decorate
    */
-  public CachedStockHistoryDataAccessObject(ApiStockDataAccessObject api) {
-    this(api, AppConfigDirectory.getPath().resolve("stock-history"));
+  public CachedStockHistoryDataAccessObject(ViewStockInfoStockDataAccessInterface delegate) {
+    this(delegate, AppConfigDirectory.getPath().resolve("stock-history"));
   }
 
-  CachedStockHistoryDataAccessObject(ApiStockDataAccessObject api, Path cacheDirectory) {
-    this.api = api;
+  CachedStockHistoryDataAccessObject(ViewStockInfoStockDataAccessInterface delegate,
+                                    Path cacheDirectory) {
+    this.delegate = delegate;
     this.cacheDirectory = cacheDirectory;
   }
 
   @Override
   public List<DailyAggregate> getDailyAggregates(Stock stock, LocalDate from, LocalDate to) {
-    return api.getDailyAggregates(stock, from, to);
+    return delegate.getDailyAggregates(stock, from, to);
   }
 
   @Override

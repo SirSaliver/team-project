@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Data access interface for fresh stock history and per-ticker cached history.
+ * Supplies fresh stock history, with optional per-ticker caching.
  */
 public interface ViewStockInfoStockDataAccessInterface {
   /**
@@ -23,21 +23,25 @@ public interface ViewStockInfoStockDataAccessInterface {
 
   /**
    * Loads the most recent successful one-year history for the specified ticker.
+   * The default implementation has no cache.
    *
    * @param stock The stock whose normalized ticker identifies the cache entry
    * @return The cached history for this ticker, or an empty Optional if unavailable
    * @throws IOException If a cache entry cannot be read
    */
-  Optional<CachedHistory> getCachedDailyAggregates(Stock stock) throws IOException;
+  default Optional<CachedHistory> getCachedDailyAggregates(Stock stock) throws IOException {
+    return Optional.empty();
+  }
 
   /**
    * Replaces the cache entry for the specified ticker with a successful fetch.
+   * The default implementation does nothing.
    *
    * @param stock The stock whose normalized ticker identifies the cache entry
    * @param history The window end and nonempty daily aggregates from the successful fetch
    * @throws IOException If the cache entry cannot be saved
    */
-  void saveCachedDailyAggregates(Stock stock, CachedHistory history) throws IOException;
+  default void saveCachedDailyAggregates(Stock stock, CachedHistory history) throws IOException {}
 
   /** The last successful query window and its daily aggregates. */
   final class CachedHistory {
