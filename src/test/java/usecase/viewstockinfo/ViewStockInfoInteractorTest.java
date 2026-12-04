@@ -14,17 +14,13 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.Optional;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import usecase.viewstockinfo.ViewStockInfoStockDataAccessInterface.CachedHistory;
+import usecase.viewstockinfo.ViewStockInfoStockDataAccessInterface.StockHistory;
 
-/** Tests the watchlist, stock lookup, and cache fallback for View Stock Info. */
+/** Tests the watchlist, stock lookup, and presentation of cached history for View Stock Info. */
 class ViewStockInfoInteractorTest {
   private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-06-17T02:00:00Z"),
           ZoneOffset.UTC);
@@ -91,21 +87,18 @@ class ViewStockInfoInteractorTest {
     }
     assertEquals(0, watchlistDao.reads);
     assertNull(stockDao.requestedTicker);
-    assertTrue(stockDao.cacheReads.isEmpty());
   }
 
   /** Checks that a stock outside the watchlist cannot be viewed even if it is cached. */
   @Test
   void tickerOutsideWatchlistCannotBeViewedEvenWhenCached() {
-    stockDao.cache.put("MSFT", new CachedHistory(TO,
-            List.of(day(TO, 100))));
+    stockDao.cachedHistory = new StockHistory(TO, List.of(day(TO, 100)), true);
 
     execute("msft");
 
     assertEquals("MSFT is not in your watchlist.", presenter.lookupError);
     assertNull(presenter.result);
     assertNull(stockDao.requestedTicker);
-    assertTrue(stockDao.cacheReads.isEmpty());
   }
 
   /** Checks that a watchlist read failure prevents the stock lookup. */
@@ -120,7 +113,7 @@ class ViewStockInfoInteractorTest {
     assertNull(stockDao.requestedTicker);
   }
 
-  /** Checks the market-date window, price ordering, daily change, and cache update. */
+  /** Checks the market-date window, price ordering, and daily change. */
   @Test
   void freshHistoryUsesMarketDatesAndCalculatesChangeFromPreviousTradingDay() {
     DailyAggregate first = day(FROM, 80);
@@ -149,11 +142,6 @@ class ViewStockInfoInteractorTest {
             priceHistory.stream().map(PricePoint::getClose).collect(Collectors.toList()));
     assertEquals(-5.0, result.getDailyChange(), DELTA);
     assertEquals(-4.0, result.getDailyChangePercent(), DELTA);
-    assertTrue(stockDao.cacheReads.isEmpty());
-    assertEquals(List.of("AAPL"), stockDao.cacheWrites);
-    assertEquals(TO, stockDao.cache.get("AAPL").getEndDate());
-    assertEquals(List.of(first, previous, latest),
-            stockDao.cache.get("AAPL").getDailyAggregates());
   }
 
   /** Checks that both daily change values are unavailable with only one trading day. */
@@ -181,15 +169,13 @@ class ViewStockInfoInteractorTest {
     assertNull(presenter.result.getDailyChangePercent());
   }
 
-  /** Checks that a failed fetch uses the requested stock's original cached date range. */
+  /** Checks that a cached result is displayed with its original date range. */
   @Test
-  void failedFetchUsesOnlyTheRequestedStocksCachedWindow() {
+  void cachedResultUsesItsOriginalWindow() {
     LocalDate cachedTo = TO.minusWeeks(2);
     DailyAggregate previous = day(cachedTo.minusDays(3), 100);
     DailyAggregate latest = day(cachedTo, 110);
-    stockDao.cache.put("AAPL", new CachedHistory(cachedTo, List.of(previous, latest)));
-    stockDao.cache.put("MSFT", new CachedHistory(TO, List.of(day(TO, 400))));
-    stockDao.fetchFails = true;
+    stockDao.cachedHistory = new StockHistory(cachedTo, List.of(previous, latest), true);
 
     execute("AAPL");
 
@@ -202,71 +188,24 @@ class ViewStockInfoInteractorTest {
     assertEquals(cachedTo, result.getTo());
     assertEquals(List.of(previous, latest), result.getDailyAggregates());
     assertEquals(10.0, result.getDailyChangePercent(), DELTA);
-    assertEquals(List.of("AAPL"), stockDao.cacheReads);
-    assertTrue(stockDao.cacheWrites.isEmpty());
   }
 
-  /** Checks that an empty fetch displays the existing cache without replacing it. */
+  /** Checks that an empty history produces a lookup error. */
   @Test
-  void emptyFetchUsesCacheWithoutReplacingIt() {
-    DailyAggregate cachedDay = day(TO, 100);
-    stockDao.cache.put("AAPL", new CachedHistory(TO, List.of(cachedDay)));
-
+  void emptyHistoryReportsLookupFailure() {
     execute("AAPL");
 
-    assertNotNull(presenter.result);
-    assertTrue(presenter.result.isFromCache());
-    assertEquals(List.of(cachedDay), presenter.result.getDailyAggregates());
-    assertTrue(stockDao.cacheWrites.isEmpty());
+    assertLookupFailed();
   }
 
-  /** Checks that another stock's cache cannot be used for a failed lookup. */
+  /** Checks that a DAO failure produces a lookup error. */
   @Test
-  void cacheForAnotherTickerCannotSatisfyFailedLookup() {
-    stockDao.cache.put("MSFT", new CachedHistory(TO, List.of(day(TO, 400))));
+  void failedHistoryRequestReportsLookupFailure() {
     stockDao.fetchFails = true;
 
     execute("AAPL");
 
     assertLookupFailed();
-    assertEquals(List.of("AAPL"), stockDao.cacheReads);
-  }
-
-  /** Checks that a cache entry with no daily prices produces a lookup error. */
-  @Test
-  void cacheWithNoDailyDataReportsLookupFailure() {
-    stockDao.cache.put("AAPL", new CachedHistory(TO, List.of()));
-
-    execute("AAPL");
-
-    assertLookupFailed();
-    assertTrue(stockDao.cacheWrites.isEmpty());
-  }
-
-  /** Checks that a cache read failure produces a lookup error. */
-  @Test
-  void unreadableCacheReportsLookupFailure() {
-    stockDao.cacheReadFails = true;
-
-    execute("AAPL");
-
-    assertLookupFailed();
-  }
-
-  /** Checks that fresh prices are still shown when saving them to the cache fails. */
-  @Test
-  void cacheWriteFailureStillShowsFreshHistory() {
-    DailyAggregate latest = day(TO, 100);
-    stockDao.history = List.of(latest);
-    stockDao.cacheWriteFails = true;
-
-    execute("AAPL");
-
-    assertNull(presenter.lookupError);
-    assertNotNull(presenter.result);
-    assertFalse(presenter.result.isFromCache());
-    assertEquals(List.of(latest), presenter.result.getDailyAggregates());
-    assertEquals(List.of("AAPL"), stockDao.cacheWrites);
   }
 
   private void execute(String ticker) {
@@ -285,44 +224,22 @@ class ViewStockInfoInteractorTest {
   }
 
   private static class StubStockDao implements ViewStockInfoStockDataAccessInterface {
-    private final Map<String, CachedHistory> cache = new HashMap<>();
-    private final List<String> cacheReads = new ArrayList<>();
-    private final List<String> cacheWrites = new ArrayList<>();
+    private StockHistory cachedHistory;
     private List<DailyAggregate> history = List.of();
     private String requestedTicker;
     private LocalDate requestedFrom;
     private LocalDate requestedTo;
     private boolean fetchFails;
-    private boolean cacheReadFails;
-    private boolean cacheWriteFails;
 
     @Override
-    public List<DailyAggregate> getDailyAggregates(Stock stock, LocalDate from, LocalDate to) {
+    public StockHistory getStockHistory(Stock stock, LocalDate from, LocalDate to) {
       requestedTicker = stock.getTicker();
       requestedFrom = from;
       requestedTo = to;
       if (fetchFails) {
         throw new IllegalStateException("API unavailable");
       }
-      return history;
-    }
-
-    @Override
-    public Optional<CachedHistory> getCachedDailyAggregates(Stock stock) throws IOException {
-      cacheReads.add(stock.getTicker());
-      if (cacheReadFails) {
-        throw new IOException("Cache unreadable");
-      }
-      return Optional.ofNullable(cache.get(stock.getTicker()));
-    }
-
-    @Override
-    public void saveCachedDailyAggregates(Stock stock, CachedHistory history) throws IOException {
-      cacheWrites.add(stock.getTicker());
-      if (cacheWriteFails) {
-        throw new IOException("Cache unwritable");
-      }
-      cache.put(stock.getTicker(), history);
+      return cachedHistory == null ? new StockHistory(to, history, false) : cachedHistory;
     }
   }
 

@@ -96,6 +96,11 @@ public class ApiStockDataAccessObject implements SetRiskProfileStockDataAccessIn
     return result;
   }
 
+  @Override
+  public StockHistory getStockHistory(Stock stock, LocalDate from, LocalDate to) {
+    return new StockHistory(to, getDailyAggregates(stock, from, to), false);
+  }
+
   /**
    * Searches active stock listings whose ticker symbol or company name contains the query.
    *
