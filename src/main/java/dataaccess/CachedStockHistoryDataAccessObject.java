@@ -13,9 +13,13 @@ import java.nio.file.StandardCopyOption;
 import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import java.util.stream.Collectors;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -23,6 +27,10 @@ import usecase.viewstockinfo.ViewStockInfoStockDataAccessInterface;
 
 /** Decorates a stock history source with persistent, per-ticker caching. */
 public class CachedStockHistoryDataAccessObject implements ViewStockInfoStockDataAccessInterface {
+  private static final ZoneId MARKET_TIME_ZONE = ZoneId.of("America/New_York");
+  private static final Logger LOGGER =
+          Logger.getLogger(CachedStockHistoryDataAccessObject.class.getName());
+
   private final ViewStockInfoStockDataAccessInterface delegate;
   private final Path cacheDirectory;
 
@@ -43,12 +51,47 @@ public class CachedStockHistoryDataAccessObject implements ViewStockInfoStockDat
   }
 
   @Override
-  public List<DailyAggregate> getDailyAggregates(Stock stock, LocalDate from, LocalDate to) {
-    return delegate.getDailyAggregates(stock, from, to);
+  public StockHistory getStockHistory(Stock stock, LocalDate from, LocalDate to) {
+    StockHistory history;
+    try {
+      history = delegate.getStockHistory(stock, from, to);
+    } catch (RuntimeException e) {
+      return loadCachedHistory(stock).orElseThrow(() -> e);
+    }
+    if (history.isFromCache()) {
+      return history;
+    }
+
+    List<DailyAggregate> rows = history.getDailyAggregates().stream()
+            .filter(day -> {
+              LocalDate date = day.getTime().atZone(MARKET_TIME_ZONE).toLocalDate();
+              return !date.isBefore(from) && !date.isAfter(to);
+            })
+            .collect(Collectors.toList());
+    StockHistory fresh = new StockHistory(history.getEndDate(), rows, false);
+    if (rows.isEmpty()) {
+      return loadCachedHistory(stock).orElse(fresh);
+    }
+
+    try {
+      saveCachedDailyAggregates(stock, fresh);
+    } catch (IOException | JSONException e) {
+      LOGGER.log(Level.WARNING, "Could not save stock history to the cache", e);
+    }
+    return fresh;
   }
 
-  @Override
-  public Optional<CachedHistory> getCachedDailyAggregates(Stock stock) throws IOException {
+  private Optional<StockHistory> loadCachedHistory(Stock stock) {
+    try {
+      return getCachedDailyAggregates(stock)
+              .filter(history -> !history.getDailyAggregates().isEmpty());
+    } catch (IOException e) {
+      LOGGER.log(Level.WARNING, "Could not read stock history from the cache", e);
+      return Optional.empty();
+    }
+  }
+
+  private Optional<StockHistory> getCachedDailyAggregates(Stock stock) throws IOException {
     try {
       JSONObject snapshot = new JSONObject(Files.readString(cacheFile(stock)));
       if (!stock.getTicker().equals(snapshot.getString("ticker"))) {
@@ -64,7 +107,7 @@ public class CachedStockHistoryDataAccessObject implements ViewStockInfoStockDat
                 day.getDouble("high"), day.getDouble("low"), day.getDouble("volume"),
                 day.getDouble("vwap"), Instant.parse(day.getString("time"))));
       }
-      return Optional.of(new CachedHistory(endDate, history));
+      return Optional.of(new StockHistory(endDate, history, true));
     } catch (NoSuchFileException e) {
       return Optional.empty();
     } catch (JSONException | DateTimeException e) {
@@ -72,8 +115,7 @@ public class CachedStockHistoryDataAccessObject implements ViewStockInfoStockDat
     }
   }
 
-  @Override
-  public void saveCachedDailyAggregates(Stock stock, CachedHistory history) throws IOException {
+  private void saveCachedDailyAggregates(Stock stock, StockHistory history) throws IOException {
     JSONArray days = new JSONArray();
     for (DailyAggregate day : history.getDailyAggregates()) {
       days.put(new JSONObject()

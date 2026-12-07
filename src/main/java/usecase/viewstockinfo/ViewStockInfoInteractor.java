@@ -9,10 +9,8 @@ import java.time.ZoneId;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
-import java.util.logging.Level;
-import java.util.logging.Logger;
 import java.util.stream.Collectors;
-import usecase.viewstockinfo.ViewStockInfoStockDataAccessInterface.CachedHistory;
+import usecase.viewstockinfo.ViewStockInfoStockDataAccessInterface.StockHistory;
 
 /**
  * The View Stock Info Interactor.
@@ -20,7 +18,6 @@ import usecase.viewstockinfo.ViewStockInfoStockDataAccessInterface.CachedHistory
 public class ViewStockInfoInteractor implements ViewStockInfoInputBoundary {
   private static final int HISTORY_YEARS = 1;
   private static final ZoneId MARKET_TIME_ZONE = ZoneId.of("America/New_York");
-  private static final Logger LOGGER = Logger.getLogger(ViewStockInfoInteractor.class.getName());
 
   private final ViewStockInfoStockDataAccessInterface stockDataAccessObject;
   private final ViewStockInfoWatchlistDataAccessInterface watchlistDataAccessObject;
@@ -80,43 +77,24 @@ public class ViewStockInfoInteractor implements ViewStockInfoInputBoundary {
 
     // Use the last fully elapsed market date so today's aggregate cannot be partial.
     LocalDate to = LocalDate.now(clock).minusDays(1);
-    List<DailyAggregate> dailyAggregates;
+    StockHistory history;
     try {
-      dailyAggregates = stockDataAccessObject.getDailyAggregates(stock, startDate(to), to);
+      history = stockDataAccessObject.getStockHistory(stock, startDate(to), to);
     } catch (RuntimeException e) {
-      presentCachedHistory(stock);
+      presentLookupFailure(stock);
       return;
     }
 
-    ViewStockInfoOutputData result = buildOutput(stock, to, dailyAggregates, false);
+    ViewStockInfoOutputData result = buildOutput(stock, history.getEndDate(),
+            history.getDailyAggregates(), history.isFromCache());
     if (result.getDailyAggregates().isEmpty()) {
-      presentCachedHistory(stock);
+      presentLookupFailure(stock);
       return;
-    }
-
-    try {
-      stockDataAccessObject.saveCachedDailyAggregates(stock,
-              new CachedHistory(to, result.getDailyAggregates()));
-    } catch (IOException e) {
-      LOGGER.log(Level.WARNING, "Could not save stock history to the cache", e);
     }
     presenter.prepareSuccessView(result);
   }
 
-  private void presentCachedHistory(Stock stock) {
-    try {
-      CachedHistory cached = stockDataAccessObject.getCachedDailyAggregates(stock).orElse(null);
-      if (cached != null) {
-        ViewStockInfoOutputData result = buildOutput(stock, cached.getEndDate(),
-                cached.getDailyAggregates(), true);
-        if (!result.getDailyAggregates().isEmpty()) {
-          presenter.prepareSuccessView(result);
-          return;
-        }
-      }
-    } catch (IOException e) {
-      LOGGER.log(Level.WARNING, "Could not read stock history from the cache", e);
-    }
+  private void presentLookupFailure(Stock stock) {
     presenter.prepareFailView("Could not load end-of-day data for " + stock.getTicker()
             + ". Please try again.");
   }
@@ -154,7 +132,6 @@ public class ViewStockInfoInteractor implements ViewStockInfoInputBoundary {
     return watchlistDataAccessObject.getWatchlistStocks().stream()
             .map(Stock::getTicker)
             .map(ViewStockInfoInteractor::normalizeTicker)
-            .filter(ticker -> !ticker.isEmpty())
             .distinct()
             .collect(Collectors.toList());
   }
